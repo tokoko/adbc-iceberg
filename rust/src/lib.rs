@@ -23,6 +23,7 @@ use iceberg::table::Table;
 use iceberg::{Catalog, CatalogBuilder, NamespaceIdent, TableIdent};
 use iceberg_catalog_rest::RestCatalogBuilder;
 use iceberg_storage_opendal::OpenDalStorageFactory;
+use iceberg_storage_osi::OsiStorageFactory;
 
 mod sqlparser;
 
@@ -40,6 +41,11 @@ const OPTION_AS_OF_TIMESTAMP: &str = "adbc.iceberg.as_of_timestamp";
 const OPTION_BRANCH: &str = "adbc.iceberg.branch";
 /// Statement option: number of rows per Arrow batch.
 const OPTION_BATCH_SIZE: &str = "adbc.iceberg.batch_size";
+
+/// Database option: path of an object store driver to use instead of OpenDAL.
+const OPTION_STORAGE_DRIVER: &str = "adbc.iceberg.storage.driver";
+/// Prefix of database options passed on to that driver.
+const OPTION_STORAGE_PREFIX: &str = "adbc.iceberg.storage.option.";
 
 /// Namespace used for unqualified table names when no current db_schema is set.
 const DEFAULT_NAMESPACE: &str = "default";
@@ -179,7 +185,24 @@ impl IcebergDatabase {
             }
         }
 
+        for (key, value) in &self.opts {
+            if let Some(name) = key.strip_prefix(OPTION_STORAGE_PREFIX) {
+                props.insert(format!("osi.{name}"), value.clone());
+            }
+        }
+
         Ok(props)
+    }
+
+    /// OpenDAL, unless a storage driver is configured.
+    fn storage_factory(&self) -> Result<Arc<dyn StorageFactory>> {
+        if let Some(path) = self.opt(OPTION_STORAGE_DRIVER) {
+            return Ok(Arc::new(OsiStorageFactory::new(path)));
+        }
+        if let Some(key) = self.opts.keys().find(|k| k.starts_with(OPTION_STORAGE_PREFIX)) {
+            return Err(invalid_arg(format!("option '{key}' requires '{OPTION_STORAGE_DRIVER}'")));
+        }
+        Ok(Arc::new(OpenDalStorageFactory::S3 { customized_credential_load: None }))
     }
 }
 
@@ -224,9 +247,7 @@ impl Database for IcebergDatabase {
             Error::with_message_and_status(format!("failed to create runtime: {e}"), Status::Internal)
         })?);
 
-        let storage_factory: Arc<dyn StorageFactory> = Arc::new(OpenDalStorageFactory::S3 {
-            customized_credential_load: None,
-        });
+        let storage_factory = self.storage_factory()?;
 
         let catalog = runtime
             .block_on(
@@ -950,6 +971,27 @@ mod tests {
 
     fn like(p: &str, v: &str) -> bool {
         like_match(p.as_bytes(), v.as_bytes())
+    }
+
+    fn database(opts: &[(&str, &str)]) -> IcebergDatabase {
+        IcebergDatabase { opts: opts.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    }
+
+    #[test]
+    fn storage_driver_options() {
+        let build = |db: &IcebergDatabase| db.storage_factory().unwrap().build(&Default::default());
+        let uri = ("uri", "http://localhost");
+        let option = ("adbc.iceberg.storage.option.max_retries", "3");
+
+        assert!(build(&database(&[uri])).is_ok(), "OpenDAL by default");
+
+        let db = database(&[uri, option, (OPTION_STORAGE_DRIVER, "/no/such/driver.so")]);
+        assert_eq!(db.build_catalog_props().unwrap()["osi.max_retries"], "3");
+        let error = build(&db).unwrap_err().to_string();
+        assert!(error.contains("/no/such/driver.so"), "{error}");
+
+        let error = database(&[uri, option]).storage_factory().unwrap_err();
+        assert_eq!(error.status, Status::InvalidArguments);
     }
 
     #[test]

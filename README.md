@@ -10,7 +10,7 @@ The idea: instead of each engine (DuckDB, DataFusion, Spark, etc.) implementing 
 |---|---|
 | Iceberg library | [iceberg-rust](https://github.com/apache/iceberg-rust) (pinned `main` commit) |
 | Parquet reader | parquet-rs |
-| S3 client | opendal |
+| S3 client | opendal, or a [storage driver](#storage-drivers) |
 | ADBC framework | [adbc_core](https://crates.io/crates/adbc_core) + [adbc_ffi](https://crates.io/crates/adbc_ffi) |
 | Catalog support | REST (+ Glue, HMS, SQL, S3 Tables available via iceberg-rust) |
 | Column projection | Yes |
@@ -141,6 +141,27 @@ SELECT * FROM adbc_scan(0, 'SELECT * FROM default.my_table');
 | `adbc.iceberg.s3.access_key` | S3 access key ID |
 | `adbc.iceberg.s3.secret_key` | S3 secret access key |
 | `adbc.iceberg.s3.path_style_access` | Use path-style S3 URLs instead of virtual-hosted-style (default: `false`); set to `true` for MinIO |
+| `adbc.iceberg.storage.driver` | Path of a storage driver to read files with, instead of opendal |
+| `adbc.iceberg.storage.option.<name>` | Option `<name>` for that storage driver |
+
+### Storage drivers
+
+Files are read with opendal by default. `adbc.iceberg.storage.driver` replaces it with a shared
+library implementing the experimental [object store C ABI](https://github.com/tokoko/object-store-abi/tree/drivers-and-clients),
+such as its [`object_store` driver](https://github.com/tokoko/object-store-abi/tree/drivers-and-clients/drivers/object-store):
+
+```python
+db_kwargs={
+    "uri": "http://localhost:8181",
+    "adbc.iceberg.s3.endpoint": "http://localhost:9000",
+    ...
+    "adbc.iceberg.storage.driver": "/path/to/libosi_driver_object_store.so",
+    "adbc.iceberg.storage.option.max_retries": "3",
+}
+```
+
+The `adbc.iceberg.s3.*` options still apply. The library's code runs in your process, so only load
+one you trust. Tested on S3-compatible storage only.
 
 ### Statement Options
 

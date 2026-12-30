@@ -15,6 +15,8 @@ arrow-schema = "59.3"
 # Pinned to unreleased main for serializable FileScanTask (apache/iceberg-rust#3091).
 iceberg = { git = "https://github.com/apache/iceberg-rust.git", rev = "b2e90754b1f9eaea741d353d51ae644aa9cef479" }
 iceberg-catalog-rest = { git = "https://github.com/apache/iceberg-rust.git", rev = "b2e90754b1f9eaea741d353d51ae644aa9cef479" }
+# Must build against the same iceberg rev as above; see the branch iceberg-main-b2e9075.
+iceberg-storage-osi = { git = "https://github.com/tokoko/object-store-abi.git", rev = "e2a7aa763e1677231761851d966e78e25862c7b9" }
 iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust.git", rev = "b2e90754b1f9eaea741d353d51ae644aa9cef479" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 futures = "0.3"
